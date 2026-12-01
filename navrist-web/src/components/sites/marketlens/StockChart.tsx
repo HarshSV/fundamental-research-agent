@@ -20,6 +20,7 @@ export interface ScanOverlay {
   occurrence: ScanOccurrence | null;
   resistance: Resistance | null;
   marks?: { t: number; label: string }[];
+  hits?: number[];
 }
 
 const IST = 19800;
@@ -107,7 +108,7 @@ export function StockChart({
   const seriesRef = useRef<ISeriesApi<"Candlestick"> | ISeriesApi<"Line"> | null>(null);
   const volRef = useRef<ISeriesApi<"Histogram"> | null>(null);
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null);
-  const extraRef = useRef<{ series: ISeriesApi<"Line">[]; lines: IPriceLine[] }>({ series: [], lines: [] });
+    const extraRef = useRef<{ series: ISeriesApi<"Line">[]; lines: IPriceLine[] }>({ series: [], lines: [] });
   const shownKey = useRef("");
   const counts = useRef({ n: 0, first: "", last: "" });
   const byTime = useRef(new Map<string, Bar>());
@@ -394,20 +395,13 @@ export function StockChart({
         text: live ? `${nice(lead.pattern)}${lead.status === "forming" ? " (forming)" : " (waiting)"}` : items.length > 1 ? String(items.length) : "",
       });
     }
-    // the bars a setup scanner is about, as on the scanner's small chart: a violet dot under each (above for an inside bar), labelled
-    const bandIdx: number[] = [];
-    for (const m of scan?.marks ?? []) {
-      const bar = bars.find((x) => tsOf(x) === m.t);
-      if (bar) bandIdx.push(bars.indexOf(bar));
-    }
-    if (bandIdx.length) {
-      const set = new Set(bandIdx);
-      const band = chart.addSeries(HistogramSeries, { priceScaleId: "setup-band", priceLineVisible: false, lastValueVisible: false, base: 0 });
-      chart.priceScale("setup-band").applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
-      band.setData(bars.map((b, i) => (set.has(i) ? { time: b.time, value: 1, color: "rgba(167,139,250,0.07)" } : { time: b.time })));
+    // every bar on which the scanner would have matched, shaded full height (as Chartink's chart page does)
+    if (scan?.hits?.length) {
+      const on = new Set(scan.hits);
+      const band = chart.addSeries(HistogramSeries, { priceScaleId: "scan-hits", priceLineVisible: false, lastValueVisible: false, base: 0 });
+      chart.priceScale("scan-hits").applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
+      band.setData(bars.map((b) => (on.has(tsOf(b)) ? { time: b.time, value: 1, color: "rgba(234,179,8,0.16)" } : { time: b.time })));
       extraRef.current.series.push(band as unknown as ISeriesApi<"Line">);
-      // open on the formed setup: about 40 bars of lead-in and a little room after it
-      chart.timeScale().setVisibleLogicalRange({ from: Math.max(-0.5, Math.min(...bandIdx) - 40), to: bars.length - 1 + 6 });
     }
     list.sort((a, b) => (after(a.time, b.time) ? 1 : -1));
     markers.setMarkers(list);

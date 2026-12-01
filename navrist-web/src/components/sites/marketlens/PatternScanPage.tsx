@@ -235,7 +235,7 @@ export function PatternScanPage({
   // the stock page opens in the candle size this list is in: a weekly setup opens weekly, a daily one daily
   const openCandle: "d" | "w" = /-weekly(-filtered)?$/.test(pattern.id) ? "w" : "d";
   const open = (r: ScanRow) =>
-    onOpenStock({ symbol: r.symbol, name: r.name }, { pattern: special ? (r.occurrence?.pattern ?? null) : pattern.id, occurrence: r.occurrence, resistance: r.resistance, showResistance: drawResistance, candle: openCandle, listScan: isListScanner(pattern.id), levels: r.signal?.levels, marks: r.signal?.mark });
+    onOpenStock({ symbol: r.symbol, name: r.name }, { pattern: special ? (r.occurrence?.pattern ?? null) : pattern.id, occurrence: r.occurrence, resistance: r.resistance, showResistance: drawResistance, candle: openCandle, listScan: isListScanner(pattern.id), levels: r.signal?.levels, marks: r.signal?.mark, hits: r.signal?.hits });
   const cols = useMemo(() => columns(colset, pattern, drawResistance, patternMode && special, sort === "traded_value"), [colset, pattern, drawResistance, patternMode, special, sort]);
   const sorts: [string, string][] = [...(isListScanner(pattern.id) ? [["signal", "Strongest signal"] as [string, string]] : []), ...SORTS.filter(([k]) => !(!patternMode && k === "status"))];
 
@@ -425,7 +425,7 @@ export function PatternScanPage({
                       {(drawResistance || pattern.id === RESISTANCE_ID) && <ResistanceBadge row={r} />}
                     </div>
                     {r.candles && r.candles.length ? (
-                      <TvChart bars={r.candles} occurrence={r.occurrence} resistance={drawResistance ? r.resistance : null} height={280} marks={r.signal?.mark} lines={r.lines} levels={r.signal?.levels} />
+                      <TvChart bars={r.candles} occurrence={r.occurrence} resistance={drawResistance ? r.resistance : null} height={280} marks={r.signal?.mark} hits={r.signal?.hits} lines={r.lines} levels={r.signal?.levels} />
                     ) : (
                       <div className="py-20 text-center text-xs" style={{ color: "var(--text-tertiary)" }}>{r.candles === undefined ? "Loading chart…" : "Chart data is unavailable for this stock."}</div>
                     )}

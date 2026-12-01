@@ -328,7 +328,7 @@ export function StockView({
   const [bars, setBars] = useState<{ key: string; data: Candle[] } | null>(null);
   const [ticks, setTicks] = useState<{ key: string; data: Candle[] }>({ key: "", data: [] });
   const [todayBars, setTodayBars] = useState<Candle[] | null>(null);
-  const [pickedRange, setRange] = useState<Range>(scan?.candle === "w" ? "3Y" : "6M");      // opened from a weekly list: weekly candles over about three years
+  const [pickedRange, setRange] = useState<Range>(scan?.candle === "w" ? "1Y" : scan?.listScan ? "3M" : "6M");      // opened from a weekly list: weekly candles over about three years
   const [customRange, setCustomRange] = useState<{ from: string; to: string } | null>(null);      // a From / To picked on the calendar
   // live from the start while the market is open (Mon-Fri 09:15-15:30 IST, not on exchange holidays)
   const [live, setLive] = useState(() => marketOpen());
@@ -633,7 +633,7 @@ export function StockView({
       ? { low: overview.all_time_low.price, high: overview.all_time_high.price }
       : null;
 
-  const scanOverlay: ScanOverlay | null = scan ? { occurrence: scan.occurrence, resistance: scan.showResistance ? scan.resistance : null, marks: scan.marks } : null;
+  const scanOverlay: ScanOverlay | null = scan ? { occurrence: scan.occurrence, resistance: scan.showResistance ? scan.resistance : null, marks: scan.marks, hits: scan.hits } : null;
 
   // the lines the chart can draw, and the ones switched on
   const allLevels = forecastLevels(forecastData?.data ?? null);

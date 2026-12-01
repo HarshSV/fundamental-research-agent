@@ -19,9 +19,9 @@ const css = (name: string, fallback: string) =>
  * scrolling page); the full interactive chart is one click away on the stock page.
  */
 export function TvChart({
-  bars, occurrence, resistance, height = 300, marks, lines, levels,
+  bars, occurrence, resistance, height = 300, marks, hits, lines, levels,
 }: {
-  bars: Bar[]; occurrence: ScanOccurrence | null; resistance?: Resistance | null; height?: number; marks?: { t: number; label: string }[];
+  bars: Bar[]; occurrence: ScanOccurrence | null; resistance?: Resistance | null; height?: number; marks?: { t: number; label: string }[]; hits?: number[];
   lines?: { fast?: ChartLine; slow?: ChartLine; vol?: ChartLine }; levels?: SetupLevel[];
 }) {
   const ref = useRef<HTMLDivElement>(null);
@@ -122,17 +122,17 @@ export function TvChart({
 
     // all the bars, with a little room after the last one so its label ("Inside", "Mother") is not cut off
     // all the bars, with a little room after the last one so its label ("Inside", "Mother") is not cut off; double-click the chart to come back to this view
-    // the formed setup: a soft violet band behind its bars, and the view opened on it (about 40 bars of lead-in) instead of the whole history
-    const markIdx = (marks ?? []).map((m) => bars.findIndex((b) => b[0] === m.t)).filter((i) => i >= 0);
-    if (markIdx.length) {
-      const set = new Set(markIdx);
-      const band = chart.addSeries(HistogramSeries, { priceScaleId: "setup-band", priceLineVisible: false, lastValueVisible: false, base: 0 });
-      chart.priceScale("setup-band").applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
-      band.setData(bars.map((b, i) => (set.has(i) ? { time: day(b[0]), value: 1, color: "rgba(167,139,250,0.07)" } : { time: day(b[0]) })));
+    // every bar on which the scanner would have matched, shaded full height as on Chartink's chart page
+    if (hits?.length) {
+      const on = new Set(hits);
+      const band = chart.addSeries(HistogramSeries, { priceScaleId: "scan-hits", priceLineVisible: false, lastValueVisible: false, base: 0 });
+      chart.priceScale("scan-hits").applyOptions({ scaleMargins: { top: 0, bottom: 0 }, visible: false });
+      band.setData(bars.map((b) => (on.has(b[0]) ? { time: day(b[0]), value: 1, color: "rgba(234,179,8,0.16)" } : { time: day(b[0]) })));
     }
     const showAll = () => {
-      if (markIdx.length) chart.timeScale().setVisibleLogicalRange({ from: Math.max(-0.5, Math.min(...markIdx) - 40), to: bars.length - 1 + 6 });
-      else if (flags.length) chart.timeScale().setVisibleLogicalRange({ from: -0.5, to: bars.length - 1 + Math.max(3, Math.round(bars.length * 0.04)) });
+      // not every candle at once: the latest ~70 (about three months of daily candles, or the latest weeks), so the candles stay readable; drag back for the rest
+      const SHOWN = 70;
+      if (flags.length) chart.timeScale().setVisibleLogicalRange({ from: Math.max(-0.5, bars.length - SHOWN), to: bars.length - 1 + Math.max(3, Math.round(Math.min(bars.length, SHOWN) * 0.04)) });
       else chart.timeScale().fitContent();
     };
     showAll();
@@ -161,7 +161,7 @@ export function TvChart({
       el.removeEventListener("dblclick", showAll);
       removeChartSafely(chart);
     };
-  }, [bars, occurrence, resistance, height, marks, lines, levels]);
+  }, [bars, occurrence, resistance, height, marks, hits, lines, levels]);
 
   return <div ref={ref} style={{ height }} />;
 }

@@ -836,6 +836,8 @@ _EVAL = {
 }
 
 
+_HISTORY_KINDS = {"gap-up", "gap-down", "gap-filling", "gap-filling-down", "tight-setup", "tight-setup-weekly", "inside-bar", "inside-bar-weekly",
+                  "inside-bar-filtered", "inside-bar-weekly-filtered"}
 _ref = {"at": 0.0, "date": None, "sessions": []}
 
 
@@ -845,7 +847,7 @@ def _prev_session_ok(t_prev, t_cur) -> bool:
     known the plain calendar rule (at most 5 days apart) applies."""
     dp, dc = _bar_date(t_prev), _bar_date(t_cur)
     ss = _ref.get("sessions") or []
-    if ss:
+    if ss and dc > ss[0]:
         before = [d for d in ss if d < dc]
         return bool(before) and before[-1] == dp
     return 0 < dc - dp <= 5
@@ -870,7 +872,7 @@ def _reference_session():
         if b:
             d = _bar_date(b[-1][0])
             count[d] = count.get(d, 0) + 1
-            for x in b[-30:]:
+            for x in b:
                 seen[_bar_date(x[0])] = seen.get(_bar_date(x[0]), 0) + 1
     # a market session is a date on which a real share of the stocks have a bar (an illiquid stock's missing days are not market holidays)
     top = max(seen.values(), default=0)
@@ -904,6 +906,65 @@ def _as_of_reference(r: dict):
     return r
 
 
+def _sma_at(b: list, i: int, n: int = 50):
+    """The simple average of the n closes ending at bar i (None before there are n bars)."""
+    return sum(x[4] for x in b[i - n + 1:i + 1]) / n if i >= n - 1 else None
+
+
+def _runs(flags: list) -> list:
+    """[(first, last)] index runs of consecutive True flags."""
+    out, start = [], None
+    for i, f in enumerate(flags + [False]):
+        if f and start is None:
+            start = i
+        elif not f and start is not None:
+            out.append((start, i - 1))
+            start = None
+    return out
+
+
+_HITS_CACHE: dict = {}
+
+
+def _hits(kind: str, r: dict) -> list:
+    """The times of every bar in the stock's stored chart on which this scanner would have matched, as Chartink's chart page shows a scan: its rule
+    is run at each earlier bar with only the data up to that bar (the price and 50-day average as they were then). The latest hit is the one that
+    put the stock on the list. Weekly scanners are judged at the end of each finished week and a hit is that week's candle. Cached per stock and
+    latest bar, so a list opened again costs nothing."""
+    b = _bars(r)
+    n = len(b)
+    if n < 2:
+        return []
+    key = (kind, r.get("symbol"), b[-1][0], n)
+    got = _HITS_CACHE.get(key)
+    if got is not None:
+        return got
+    fn = _EVAL[kind]
+    weekly = kind in WEEKLY_SCANNERS
+    wk = [((x[0] + IST) // DAY + 3) // 7 for x in b]
+    first_of: dict = {}
+    for k, w in enumerate(wk):
+        first_of.setdefault(w, b[k][0])
+    out: list = []
+    for k in range(1, n):
+        if weekly and k != n - 1 and wk[k] == wk[k + 1]:
+            continue                                   # a weekly scanner is judged where a week ends
+        r2 = dict(r)
+        r2["_bars"] = b[:k + 1]
+        r2["price"] = b[k][4]
+        r2["sma"] = {"50": _sma_at(b, k)}
+        try:
+            hit = fn(r2, None) is not None
+        except (TypeError, ValueError, ZeroDivisionError, KeyError, IndexError):
+            hit = False
+        if hit:
+            out.append(first_of[wk[k]] if weekly else b[k][0])
+    if len(_HITS_CACHE) > 20000:
+        _HITS_CACHE.clear()
+    _HITS_CACHE[key] = out
+    return out
+
+
 def evaluate(kind: str, r: dict, bench=None):
     """The scanner's reading for this stock, or None when it does not match or cannot be computed."""
     fn = _EVAL.get(kind)
@@ -913,7 +974,10 @@ def evaluate(kind: str, r: dict, bench=None):
         r = _as_of_reference(r)
         if r is None:
             return None
-        return fn(r, bench)
+        sig = fn(r, bench)
+        if sig is not None and kind in _HISTORY_KINDS:
+            sig["hits"] = _hits(kind, r)
+        return sig
     except (TypeError, ValueError, ZeroDivisionError, KeyError, IndexError):
         return None
 

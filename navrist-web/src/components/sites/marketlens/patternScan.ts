@@ -256,7 +256,7 @@ export interface ScanRow {
   as_of: number;
   occurrence: ScanOccurrence | null; // null for the pattern-less scanners
   /** market-list scanners: what the scanner measured for this stock */
-  signal?: { value: number; text: string; note: string; mark?: { t: number; label: string }[]; levels?: SetupLevel[] } | null;
+  signal?: { value: number; text: string; note: string; mark?: { t: number; label: string }[]; levels?: SetupLevel[]; hits?: number[] } | null;
   /** Multiple Scans: the scanners this stock appears in */
   matched?: string[] | null;
   occurrence_count: number;
@@ -283,6 +283,8 @@ export interface ScanContext {
   levels?: SetupLevel[];
   /** the bars the setup is about (the mother and inside bar, the closes of a tight setup): a dot under each on the chart */
   marks?: { t: number; label: string }[];
+  /** every bar of the chart on which the scanner would have matched (as Chartink's chart page): each is shaded full height */
+  hits?: number[];
 }
 
 export interface ScanStatus {
