@@ -22,6 +22,8 @@ import { fetchForecast, forecastCone, forecastLevels, type FcWindow, type Foreca
 import type { ScanContext } from "./patternScan";
 import { Detail as PatternDetail, type Candle } from "./PriceChart";
 import { StockChart, type ChartStyle, type ScanOverlay } from "./StockChart";
+import { IntervalPopup, type IntervalChoice } from "./IntervalPopup";
+import { isPlainKey } from "./searchEvents";
 
 interface Quote {
   ltp: number | null;
@@ -141,7 +143,37 @@ function RangeCalendar({ value, onApply, onClear }: { value: { from: string; to:
   );
 }
 
-const BAR_SECONDS: Record<string, number> = { "1m": 60, "5m": 300, "15m": 900, "60m": 3600, "1d": 86400 };
+const BAR_SECONDS: Record<string, number> = { "1m": 60, "2m": 120, "5m": 300, "15m": 900, "30m": 1800, "60m": 3600, "90m": 5400, "1d": 86400 };
+// the longest history the feed gives for each intraday bar length
+const IV_PERIOD: Record<number, string> = { 1: "7d", 2: "60d", 5: "60d", 15: "60d", 30: "60d", 60: "730d" };
+// a typed length the feed does not give (6, 10, 45, 120 ...) is built from the longest finer bar that divides it
+const IV_BASES = [60, 30, 15, 5, 2, 1];
+const ivBase = (minutes: number) => IV_BASES.find((b) => minutes % b === 0) ?? 1;
+/** Joins finer intraday bars into bars of `n` minutes, counted from the 09:15 IST open of each day. */
+function aggregateMinutes(bars: Candle[], n: number): Candle[] {
+  const out: Candle[] = [];
+  let key = -1;
+  for (const b of bars) {
+    const ist = b.time + 19800;
+    const day = Math.floor(ist / 86400);
+    const k = day * 10000 + Math.floor(Math.max(0, ist - day * 86400 - 33300) / (n * 60));
+    const cur = out[out.length - 1];
+    if (k === key && cur) {
+      cur.high = Math.max(cur.high, b.high);
+      cur.low = Math.min(cur.low, b.low);
+      cur.close = b.close;
+      if (b.volume != null) cur.volume = (cur.volume ?? 0) + b.volume;
+    } else {
+      key = k;
+      out.push({ ...b });
+    }
+  }
+  return out;
+}
+function intervalSpec(minutes: number, live: boolean): Spec {
+  const base = ivBase(minutes);
+  return { interval: `${base}m`, period: IV_PERIOD[base], tf: minutes <= 5 ? "5m" : minutes <= 30 ? "15m" : "60m", everyMs: live ? 5000 : null, days: null, intraday: true };
+}
 
 // label shown -> key of the backend's return_bases
 const RETURNS: [string, string][] = [
@@ -329,6 +361,8 @@ export function StockView({
   const [ticks, setTicks] = useState<{ key: string; data: Candle[] }>({ key: "", data: [] });
   const [todayBars, setTodayBars] = useState<Candle[] | null>(null);
   const [pickedRange, setRange] = useState<Range>(scan?.candle === "w" ? "1Y" : scan?.listScan ? "3M" : "6M");      // opened from a weekly list: weekly candles over about three years
+  const [customIv, setCustomIv] = useState<number | null>(null);      // a bar length in minutes typed on the chart (the "Change interval" box)
+  const [ivPopup, setIvPopup] = useState<string | null>(null);
   const [customRange, setCustomRange] = useState<{ from: string; to: string } | null>(null);      // a From / To picked on the calendar
   // live from the start while the market is open (Mon-Fri 09:15-15:30 IST, not on exchange holidays)
   const [live, setLive] = useState(() => marketOpen());
@@ -376,9 +410,31 @@ export function StockView({
   const thinHistory = daily !== null && daily.length < MIN_DAILY_BARS;
   const range: Range = thinHistory && pickedRange !== "1D" && pickedRange !== "1W" ? "1D" : pickedRange;
   // a custom date range loads the whole history and cuts it to the dates picked
-  const spec = useMemo(() => specFor(customRange ? "All" : range, live), [customRange, range, live]);
+  const spec = useMemo(() => (customIv ? intervalSpec(customIv, live) : specFor(customRange ? "All" : range, live)), [customIv, customRange, range, live]);
   const specKey = `${spec.interval}|${spec.period}`;
 
+  // typing a number on the page opens "Change interval", as TradingView does; Enter applies it
+  useEffect(() => {
+    if (ivPopup !== null) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!isPlainKey(e) || !/^[0-9]$/.test(e.key) || document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      setIvPopup(e.key);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [ivPopup]);
+  const applyInterval = (c: Extract<IntervalChoice, { ok: true }>) => {
+    setIvPopup(null);
+    setCustomRange(null);
+    if (c.kind === "min") {
+      setCustomIv(c.minutes);
+      return;
+    }
+    setCustomIv(null);
+    setCandleSize(c.size);
+    setRange(c.size === "d" ? "6M" : c.size === "w" ? "3Y" : c.size === "m" ? "5Y" : "All");
+  };
   const [reloadTick, setReloadTick] = useState(0); // bumped by the Retry button
   const chartBox = useRef<HTMLDivElement>(null);
   const [chartH, setChartH] = useState(440);      // the chart is as tall as the window allows, from its top to just above the range row
@@ -567,7 +623,8 @@ export function StockView({
   const ownBars = spec.days === null; // intraday ranges and "All" load their own bars; the rest slice the daily set
   const series = useMemo(() => {
     if (ownBars) {
-      const b = bars?.key === specKey ? bars.data : null;
+      let b = bars?.key === specKey ? bars.data : null;
+      if (b && customIv && customIv !== ivBase(customIv)) b = aggregateMinutes(b, customIv);
       if (!b || !live || ticks.key !== specKey || !ticks.data.length) return b;
       // live ticks that fall after the last candle's bucket extend the line with second-level points
       const after = (b[b.length - 1]?.time ?? 0) + BAR_SECONDS[spec.interval];
@@ -576,7 +633,7 @@ export function StockView({
     }
     if (!daily) return null;
     return daily; // the whole history: the range only decides what is in view (viewFrom), earlier candles can be panned back to
-  }, [ownBars, bars, specKey, daily, live, ticks, spec.interval]);
+  }, [ownBars, bars, specKey, daily, live, ticks, spec.interval, customIv]);
 
   // While a new range loads, keep the previous chart on screen (with a spinner) so the switch can morph
   // from the old shape to the new one instead of flashing a blank "Loading…" box. This is React's
@@ -594,12 +651,12 @@ export function StockView({
   // where the view opens: the range's length back from the latest candle (1D: the latest session; 1W: seven days)
   const viewFrom = useMemo(() => {
     const last = shownDaily?.[shownDaily.length - 1]?.time;
-    if (customRange || last == null) return null;
+    if (customRange || customIv || last == null) return null;
     if (range === "1D") return Math.floor((last + 19800) / DAY) * DAY - 19800;
     if (range === "1W") return last - 7 * DAY;
     if (range === "1M") return last - 30 * DAY;
     return spec.days != null ? last - spec.days * DAY : null;
-  }, [shownDaily, customRange, range, spec.days]);
+  }, [shownDaily, customRange, customIv, range, spec.days]);
   const foldedOn = candleSize !== "d" && !isIntraday;            // weekly / monthly / yearly candles
   const weeklyOn = candleSize === "w" && !isIntraday;
   const shown = useMemo(() => (shownDaily && foldedOn ? foldBars(shownDaily, candleSize as Exclude<CandleSize, "d">) : shownDaily), [shownDaily, foldedOn, candleSize]);
@@ -745,6 +802,7 @@ export function StockView({
 
   return (
     <div className="w-full">
+      {ivPopup !== null && <IntervalPopup initial={ivPopup} onApply={applyInterval} onClose={() => setIvPopup(null)} />}
       <section className="relative mx-auto w-full max-w-7xl px-4 pb-4 pt-4">
         <button onClick={onBack} className="mb-2 flex min-h-[44px] items-center gap-2 text-sm hover:text-[var(--accent)] sm:mb-3 sm:min-h-0 min-[1440px]:absolute min-[1440px]:right-full min-[1440px]:top-8 min-[1440px]:mb-0 min-[1440px]:mr-3 min-[1440px]:min-h-0 min-[1440px]:whitespace-nowrap" style={{ color: "var(--text-secondary)" }}>
           <ArrowLeft className="h-4 w-4" /> Back
@@ -908,6 +966,7 @@ export function StockView({
               candles={shown}
               dataKey={shownKey}
               viewFrom={viewFrom}
+              viewBars={customIv ? 120 : null}
               intraday={isIntraday}
               chartStyle={chartStyle}
               showVolume
@@ -954,7 +1013,8 @@ export function StockView({
           )}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex max-w-full flex-wrap items-center gap-3">
-              <div className="max-w-full overflow-x-auto"><SlidingTabs ariaLabel="Chart range" options={RANGES.map((r) => ({ id: r, label: r }))} value={(customRange ? "" : range) as Range} onChange={(r) => { setRange(r); setCustomRange(null); if (r === "1D" || r === "1W") setCandleSize("d"); }} /></div>
+              <div className="max-w-full overflow-x-auto"><SlidingTabs ariaLabel="Chart range" options={RANGES.map((r) => ({ id: r, label: r }))} value={(customRange || customIv ? "" : range) as Range} onChange={(r) => { setRange(r); setCustomRange(null); setCustomIv(null); if (r === "1D" || r === "1W") setCandleSize("d"); }} /></div>
+              {customIv && <button type="button" onClick={() => setCustomIv(null)} title="Back to the range buttons" className="rounded-full border px-3 py-1 text-xs font-semibold" style={{ borderColor: "var(--accent)", color: "var(--accent)" }}>{customIv % 60 === 0 ? `${customIv / 60}h` : `${customIv}m`} ✕</button>}
               {!isIntraday && coneData && <Switch on={showCone} onChange={() => setShowCone((v) => !v)} label="Forecast" title="Show where the price ended up 20 sessions after similar past days: the high, the middle and the low" />}
               <SlidingTabs
                 ariaLabel="Chart style"

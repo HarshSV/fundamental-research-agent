@@ -45,17 +45,18 @@ function Highlight({ text, q }: { text: string; q: string }) {
  * industry shown). Arrow keys + Enter navigate, Esc or a backdrop click closes.
  */
 export function SearchOverlay({
-  sectors, patterns, origin, onClose, onSelectStock, onSelectSector, onSelectPattern,
+  sectors, patterns, origin, initialQuery = "", onClose, onSelectStock, onSelectSector, onSelectPattern,
 }: {
   sectors: SectorInfo[];
   patterns: CatalogueEntry[];
   onSelectPattern: (id: string) => void;
   origin: DOMRect | null; // the search box it was opened from: the panel springs up out of it
+  initialQuery?: string; // the letter typed on the page that opened it
   onClose: () => void;
   onSelectStock: (hit: CompanyHit) => void;
   onSelectSector: (name: string) => void;
 }) {
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(initialQuery);
   const [active, setActive] = useState(0);
   const [recents] = useState(loadRecents);
   const [result, setResult] = useState<{ for: string; hits: CompanyHit[]; error: string } | null>(null);

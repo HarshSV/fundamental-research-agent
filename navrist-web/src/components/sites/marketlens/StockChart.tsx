@@ -70,9 +70,10 @@ function toBars(cs: Candle[], intraday: boolean) {
  * the stock was opened from a scanner, that scan's pattern lines, levels and horizontal resistance.
  */
 export function StockChart({
-  candles, dataKey, viewFrom, intraday, chartStyle, showVolume, occs, selectedId, onSelect, scan, levels, cone, averages, history, projectFrom, coneShow = true, height = 440, drawKey, draw, onDrawTool, onDrawLayer,
+  candles, dataKey, viewFrom, viewBars, intraday, chartStyle, showVolume, occs, selectedId, onSelect, scan, levels, cone, averages, history, projectFrom, coneShow = true, height = 440, drawKey, draw, onDrawTool, onDrawLayer,
 }: {
   candles: Candle[];
+  viewBars?: number | null; // or: the view opens on this many of the latest bars (a typed interval)
   viewFrom?: number | null; // unix seconds: the view opens from here, all earlier history stays loaded and can be panned back to
   dataKey: string; // changes when the DATASET changes (range switch), not on live updates: refits the view
   intraday: boolean;
@@ -517,7 +518,8 @@ export function StockChart({
     // the chart always starts at its left edge: the first bar sits at the left and the forecast room at the right, never an empty stretch on the left
     // the range buttons only choose how much is in view: the whole history is loaded, so panning back keeps going (as TradingView does)
     let first = 0;
-    if (viewFrom != null) {
+    if (viewBars != null) first = Math.max(0, dataRef.current.bars.length - viewBars);
+    else if (viewFrom != null) {
       const bs = dataRef.current.bars;
       const at = bs.findIndex((b) => (typeof b.time === "number" ? b.time - IST : Date.parse(`${b.time}T00:00:00Z`) / 1000 - IST) >= viewFrom);
       first = at > 0 ? at : 0;

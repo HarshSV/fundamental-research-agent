@@ -5,7 +5,7 @@ import { isAnalyticsFamily } from "./AnalyticsTabs";
 import { isGapId } from "./GapTabs";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { CompanyHit } from "@/lib/api";
-import { OPEN_SCREENER_EVENT, OPEN_SEARCH_EVENT } from "./searchEvents";
+import { OPEN_SCREENER_EVENT, OPEN_SEARCH_EVENT, isPlainKey, openSearch } from "./searchEvents";
 import { LIST_SCANNERS, MULTI_ID, OPEN_NAV_EVENT, isListScanner, type FeedName, type NavTarget } from "./scanners";
 import { MarketAnalytics, type AnalyticsTab } from "./MarketAnalytics";
 import { FeedPage } from "./FeedPage";
@@ -118,11 +118,14 @@ export function HomeScreen() {
 
   // One full-screen search for the whole page: opened from the hero box or the header search bar.
   const [sectors, setSectors] = useState<SectorInfo[]>([]);
-  const [search, setSearch] = useState<{ open: boolean; origin: DOMRect | null }>({ open: false, origin: null });
+  const [search, setSearch] = useState<{ open: boolean; origin: DOMRect | null; initial?: string }>({ open: false, origin: null });
   useEffect(() => {
     let alive = true;
     fetchSectors().then((x) => alive && setSectors(x)).catch(() => {});
-    const open = (e: Event) => setSearch({ open: true, origin: (e as CustomEvent<{ rect: DOMRect | null }>).detail?.rect ?? null });
+    const open = (e: Event) => {
+      const d = (e as CustomEvent<{ rect: DOMRect | null; initial?: string }>).detail;
+      setSearch({ open: true, origin: d?.rect ?? null, initial: d?.initial ?? "" });
+    };
     window.addEventListener(OPEN_SEARCH_EVENT, open);
     return () => {
       alive = false;
@@ -143,6 +146,18 @@ export function HomeScreen() {
   const [scanOptions, setScanOptions] = useState<ScanOptions | null>(null);
   const [modal, setModal] = useState<{ pattern: string; initial: ScanFilters; edit: boolean } | null>(null);
   const [multi, setMulti] = useState<{ initial: string[]; edit: boolean } | null>(null);
+  // typing a letter anywhere on the page (no input focused) opens the search with that letter already typed, as TradingView does
+  const searchOpen = search.open;
+  useEffect(() => {
+    if (searchOpen || modal || multi) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (!isPlainKey(e) || !/^[a-zA-Z]$/.test(e.key) || document.querySelector('[role="dialog"]')) return;
+      e.preventDefault();
+      openSearch(null, e.key);
+    };
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
+  }, [searchOpen, modal, multi]);
   useEffect(() => {
     let alive = true;
     fetchCatalogue()
@@ -265,6 +280,7 @@ export function HomeScreen() {
           patterns={catalogue}
           onSelectPattern={openPattern}
           origin={search.origin}
+          initialQuery={search.initial}
           onClose={() => setSearch({ open: false, origin: null })}
           onSelectStock={(h) => {
             setSearch({ open: false, origin: null });
