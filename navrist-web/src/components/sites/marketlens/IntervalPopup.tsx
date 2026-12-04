@@ -6,11 +6,12 @@ export type CandleSizeId = "d" | "w" | "m" | "y";
 export type IntervalChoice =
   | { ok: true; kind: "min"; minutes: number; label: string }
   | { ok: true; kind: "size"; size: CandleSizeId; label: string }
+  | { ok: true; kind: "span"; days: number; label: string }
   | { ok: false; label: string };
 
 /** Any bar length from 1 minute up to a day is allowed: bars the feed does not give directly are built from finer ones. */
 export const MAX_MINUTES = 1439;
-const HELP = "Not available. Try a number of minutes (1 to 1439), 1h, 1D, 1W, 1M or 1Y.";
+const HELP = "Not available. Try a number of minutes (1 to 1439), 1h, 1D, 1W, 1M, 1Y, or a span like 5D, 3M, 5Y.";
 
 export function minutesLabel(n: number): string {
   if (n % 60 === 0) return `${n / 60} hour${n === 60 ? "" : "s"}`;
@@ -33,7 +34,12 @@ export function parseInterval(text: string): IntervalChoice | null {
     return n <= MAX_MINUTES ? { ok: true, kind: "min", minutes: n, label: minutesLabel(n) } : { ok: false, label: HELP };
   }
   if (u === "h" || u === "H") return n * 60 <= MAX_MINUTES ? { ok: true, kind: "min", minutes: n * 60, label: minutesLabel(n * 60) } : { ok: false, label: HELP };
-  if (n !== 1) return { ok: false, label: HELP };
+  if (n > 1) {
+    // 5D, 2W, 3M, 5Y: that much time in view, on daily candles
+    const per = u === "d" || u === "D" ? 1 : u === "w" || u === "W" ? 7 : u === "M" ? 30 : u === "y" || u === "Y" ? 365 : 0;
+    const name = per === 1 ? "day" : per === 7 ? "week" : per === 30 ? "month" : "year";
+    return per && n * per <= 365 * 60 ? { ok: true, kind: "span", days: n * per, label: `${n} ${name}s` } : { ok: false, label: HELP };
+  }
   if (u === "d" || u === "D") return { ok: true, kind: "size", size: "d", label: "1 day" };
   if (u === "w" || u === "W") return { ok: true, kind: "size", size: "w", label: "1 week" };
   if (u === "M") return { ok: true, kind: "size", size: "m", label: "1 month" };

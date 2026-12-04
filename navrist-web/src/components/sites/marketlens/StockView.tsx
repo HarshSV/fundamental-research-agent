@@ -363,6 +363,7 @@ export function StockView({
   const [pickedRange, setRange] = useState<Range>(scan?.candle === "w" ? "1Y" : scan?.listScan ? "3M" : "6M");      // opened from a weekly list: weekly candles over about three years
   const [customIv, setCustomIv] = useState<number | null>(null);      // a bar length in minutes typed on the chart (the "Change interval" box)
   const [ivPopup, setIvPopup] = useState<string | null>(null);
+  const [span, setSpan] = useState<{ days: number; label: string } | null>(null);      // a typed span (5D, 3M, 5Y): that much time in view on daily candles
   const [customRange, setCustomRange] = useState<{ from: string; to: string } | null>(null);      // a From / To picked on the calendar
   // live from the start while the market is open (Mon-Fri 09:15-15:30 IST, not on exchange holidays)
   const [live, setLive] = useState(() => marketOpen());
@@ -427,6 +428,14 @@ export function StockView({
   const applyInterval = (c: Extract<IntervalChoice, { ok: true }>) => {
     setIvPopup(null);
     setCustomRange(null);
+    setSpan(null);
+    if (c.kind === "span") {
+      setCustomIv(null);
+      setCandleSize("d");
+      setRange("5Y");
+      setSpan({ days: c.days, label: c.label });
+      return;
+    }
     if (c.kind === "min") {
       setCustomIv(c.minutes);
       return;
@@ -652,11 +661,12 @@ export function StockView({
   const viewFrom = useMemo(() => {
     const last = shownDaily?.[shownDaily.length - 1]?.time;
     if (customRange || customIv || last == null) return null;
+    if (span) return last - span.days * DAY;
     if (range === "1D") return Math.floor((last + 19800) / DAY) * DAY - 19800;
     if (range === "1W") return last - 7 * DAY;
     if (range === "1M") return last - 30 * DAY;
     return spec.days != null ? last - spec.days * DAY : null;
-  }, [shownDaily, customRange, customIv, range, spec.days]);
+  }, [shownDaily, customRange, customIv, range, spec.days, span]);
   const foldedOn = candleSize !== "d" && !isIntraday;            // weekly / monthly / yearly candles
   const weeklyOn = candleSize === "w" && !isIntraday;
   const shown = useMemo(() => (shownDaily && foldedOn ? foldBars(shownDaily, candleSize as Exclude<CandleSize, "d">) : shownDaily), [shownDaily, foldedOn, candleSize]);
@@ -1013,7 +1023,8 @@ export function StockView({
           )}
           <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
             <div className="flex max-w-full flex-wrap items-center gap-3">
-              <div className="max-w-full overflow-x-auto"><SlidingTabs ariaLabel="Chart range" options={RANGES.map((r) => ({ id: r, label: r }))} value={(customRange || customIv ? "" : range) as Range} onChange={(r) => { setRange(r); setCustomRange(null); setCustomIv(null); if (r === "1D" || r === "1W") setCandleSize("d"); }} /></div>
+              <div className="max-w-full overflow-x-auto"><SlidingTabs ariaLabel="Chart range" options={RANGES.map((r) => ({ id: r, label: r }))} value={(customRange || customIv || span ? "" : range) as Range} onChange={(r) => { setRange(r); setCustomRange(null); setCustomIv(null); setSpan(null); if (r === "1D" || r === "1W") setCandleSize("d"); }} /></div>
+              {span && <button type="button" onClick={() => { setSpan(null); setRange("6M"); }} title="Back to the range buttons" className="rounded-full border px-3 py-1 text-xs font-semibold" style={{ borderColor: "var(--accent)", color: "var(--accent)" }}>{span.label} ✕</button>}
               {customIv && <button type="button" onClick={() => setCustomIv(null)} title="Back to the range buttons" className="rounded-full border px-3 py-1 text-xs font-semibold" style={{ borderColor: "var(--accent)", color: "var(--accent)" }}>{customIv % 60 === 0 ? `${customIv / 60}h` : `${customIv}m`} ✕</button>}
               {!isIntraday && coneData && <Switch on={showCone} onChange={() => setShowCone((v) => !v)} label="Forecast" title="Show where the price ended up 20 sessions after similar past days: the high, the middle and the low" />}
               <SlidingTabs
