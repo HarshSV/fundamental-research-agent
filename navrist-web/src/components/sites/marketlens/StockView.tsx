@@ -403,7 +403,7 @@ export function StockView({
   const [showMore, setShowMore] = useState(false);
   const [drawState, setDrawState] = useState<DrawState>({ tool: "cursor", magnet: false, hidden: false, color: COLORS[0] });      // the drawing tools bar
   const [drawLayer, setDrawLayer] = useState<DrawLayer | null>(null);
-  const [showCone, setShowCone] = useState(!scan?.listScan);      // the forecast drawn ahead of the last candle, like TradingView's price target
+  const [showCone, setShowCone] = useState(false);
   const [candleSize, setCandleSize] = useState<CandleSize>(scan?.candle ?? "d");     // one candle per day, week, month or year (daily-based ranges only)
   // A newly listed stock has only a handful of daily bars, so a multi-month chart has nothing to draw.
   // Until it has some history, longer ranges fall back to the intraday 1D view (and say so).
@@ -989,7 +989,7 @@ export function StockView({
               history={foldedOn ? foldedHistory : daily ?? undefined}
               cone={!isIntraday && !foldedOn ? coneData : null}
               coneShow={showCone}
-              projectFrom={foldedOn ? null : coneData}
+              projectFrom={showCone && !foldedOn ? coneData : null}
               height={chartH}
               drawKey={stock.symbol}
               draw={drawState}
