@@ -49,12 +49,12 @@ function specFor(range: Range, live: boolean): Spec {
   // 1D uses 1-minute bars and 1W 5-minute bars (about 375 points a session, like the reference site's
   // roughly-per-minute series). The pattern agent still runs on 5m / 15m bars; those timestamps are a
   // subset of the finer bars, so the flags land on the same candles.
-  if (range === "1D") return { interval: "1m", period: "1d", tf: "5m", everyMs: live ? 5000 : null, days: null, intraday: true };
-  if (range === "1W") return { interval: "5m", period: "5d", tf: "15m", everyMs: live ? 5000 : null, days: null, intraday: true };
-  if (range === "1M" && live) return { interval: "60m", period: "1mo", tf: "60m", everyMs: 15000, days: null, intraday: true };
+  if (range === "1D") return { interval: "1m", period: "7d", tf: "5m", everyMs: live ? 5000 : null, days: null, intraday: true };
+  if (range === "1W") return { interval: "5m", period: "60d", tf: "15m", everyMs: live ? 5000 : null, days: null, intraday: true };
+  if (range === "1M" && live) return { interval: "60m", period: "730d", tf: "60m", everyMs: 15000, days: null, intraday: true };
   // "All": the stock's whole daily history (loaded on its own; the daily set kept for the page is five years)
   if (range === "All") return { interval: "1d", period: "max", tf: "1d", everyMs: live ? 30000 : null, days: null, intraday: false };
-  return { interval: "1d", period: "5y", tf: "1d", everyMs: live ? 30000 : null, days: RANGE_DAYS[range], intraday: false };
+  return { interval: "1d", period: "max", tf: "1d", everyMs: live ? 30000 : null, days: RANGE_DAYS[range], intraday: false };
 }
 type CandleSize = "d" | "w" | "m" | "y";
 const SIZE_NAME: Record<CandleSize, string> = { d: "Daily", w: "Weekly", m: "Monthly", y: "Yearly" };
@@ -409,7 +409,7 @@ export function StockView({
     pollEps(0);
     getJson<Quote>(`/api/quote?symbol=${sym}`).then((q) => live && setQuote((prev) => (q.ltp != null ? q : prev ?? q))).catch(fail);
     // Never replace data we already have with an empty answer.
-    getCandles(sym, "1d", "5y").then((c) => live && setDaily((prev) => (c.length ? c : prev ?? c))).catch(fail);
+    getCandles(sym, "1d", "max").then((c) => live && setDaily((prev) => (c.length ? c : prev ?? c))).catch(fail);
     // Today's 5-minute bars: used for VWAP (the headline range views load their own).
     getCandles(sym, "5m", "1d").then((c) => live && setTodayBars(c)).catch(() => {});
     return () => {
@@ -575,9 +575,8 @@ export function StockView({
       return extra.length ? [...b, ...extra] : b;
     }
     if (!daily) return null;
-    const cutoff = daily.length ? daily[daily.length - 1].time - (spec.days as number) * DAY : 0;
-    return daily.filter((c) => c.time >= cutoff);
-  }, [ownBars, bars, specKey, daily, spec.days, live, ticks, spec.interval]);
+    return daily; // the whole history: the range only decides what is in view (viewFrom), earlier candles can be panned back to
+  }, [ownBars, bars, specKey, daily, live, ticks, spec.interval]);
 
   // While a new range loads, keep the previous chart on screen (with a spinner) so the switch can morph
   // from the old shape to the new one instead of flashing a blank "Loading…" box. This is React's
@@ -592,6 +591,15 @@ export function StockView({
     const to = Date.parse(`${customRange.to}T00:00:00+05:30`) / 1000 + DAY;
     return shownAll.filter((c) => c.time >= from && c.time < to);
   }, [shownAll, customRange]);
+  // where the view opens: the range's length back from the latest candle (1D: the latest session; 1W: seven days)
+  const viewFrom = useMemo(() => {
+    const last = shownDaily?.[shownDaily.length - 1]?.time;
+    if (customRange || last == null) return null;
+    if (range === "1D") return Math.floor((last + 19800) / DAY) * DAY - 19800;
+    if (range === "1W") return last - 7 * DAY;
+    if (range === "1M") return last - 30 * DAY;
+    return spec.days != null ? last - spec.days * DAY : null;
+  }, [shownDaily, customRange, range, spec.days]);
   const foldedOn = candleSize !== "d" && !isIntraday;            // weekly / monthly / yearly candles
   const weeklyOn = candleSize === "w" && !isIntraday;
   const shown = useMemo(() => (shownDaily && foldedOn ? foldBars(shownDaily, candleSize as Exclude<CandleSize, "d">) : shownDaily), [shownDaily, foldedOn, candleSize]);
@@ -899,6 +907,7 @@ export function StockView({
             <StockChart
               candles={shown}
               dataKey={shownKey}
+              viewFrom={viewFrom}
               intraday={isIntraday}
               chartStyle={chartStyle}
               showVolume

@@ -70,9 +70,10 @@ function toBars(cs: Candle[], intraday: boolean) {
  * the stock was opened from a scanner, that scan's pattern lines, levels and horizontal resistance.
  */
 export function StockChart({
-  candles, dataKey, intraday, chartStyle, showVolume, occs, selectedId, onSelect, scan, levels, cone, averages, history, projectFrom, coneShow = true, height = 440, drawKey, draw, onDrawTool, onDrawLayer,
+  candles, dataKey, viewFrom, intraday, chartStyle, showVolume, occs, selectedId, onSelect, scan, levels, cone, averages, history, projectFrom, coneShow = true, height = 440, drawKey, draw, onDrawTool, onDrawLayer,
 }: {
   candles: Candle[];
+  viewFrom?: number | null; // unix seconds: the view opens from here, all earlier history stays loaded and can be panned back to
   dataKey: string; // changes when the DATASET changes (range switch), not on live updates: refits the view
   intraday: boolean;
   chartStyle: ChartStyle;
@@ -114,7 +115,8 @@ export function StockChart({
   const byTime = useRef(new Map<string, Bar>());
   const groups = useRef(new Map<string, PatternOcc[]>());
   const onSelectRef = useRef(onSelect);
-  const [hover, setHover] = useState<Bar | null>(null);
+  // the hover legend lives in its own small component: moving the mouse over the chart (or panning it) must not re-render this whole component
+  const legendApi = useRef<((b: Bar | null) => void) | null>(null);
 
   useEffect(() => {
     onSelectRef.current = onSelect;
@@ -145,7 +147,7 @@ export function StockChart({
       localization: { priceFormatter: (p: number) => (p < 0 ? "" : price(p)) },
     });
     chartRef.current = chart;
-    chart.subscribeCrosshairMove((p) => setHover(p.time ? byTime.current.get(String(p.time)) ?? null : null));
+    chart.subscribeCrosshairMove((p) => legendApi.current?.(p.time ? byTime.current.get(String(p.time)) ?? null : null));
     chart.subscribeClick((p) => {
       const g = p.time ? groups.current.get(String(p.time)) : undefined;
       if (g?.length) onSelectRef.current(g[0].occ_id);
@@ -513,7 +515,14 @@ export function StockChart({
     const room = coneOn ? 26 : 6;
     chart.timeScale().applyOptions({ rightOffset: room });
     // the chart always starts at its left edge: the first bar sits at the left and the forecast room at the right, never an empty stretch on the left
-    chart.timeScale().setVisibleLogicalRange({ from: -0.5, to: lastIndex + room });
+    // the range buttons only choose how much is in view: the whole history is loaded, so panning back keeps going (as TradingView does)
+    let first = 0;
+    if (viewFrom != null) {
+      const bs = dataRef.current.bars;
+      const at = bs.findIndex((b) => (typeof b.time === "number" ? b.time - IST : Date.parse(`${b.time}T00:00:00Z`) / 1000 - IST) >= viewFrom);
+      first = at > 0 ? at : 0;
+    }
+    chart.timeScale().setVisibleLogicalRange({ from: first - 0.5, to: lastIndex + room });
     // only when the forecast appears or goes, or the dataset changes: a live tick must not undo the user's panning
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [coneOn, dataKey, intraday]);
@@ -589,30 +598,41 @@ export function StockChart({
     };
   }, [averages, history, projectFrom, data, intraday, chartStyle, showVolume, height]);
 
-  const last = data.bars[data.bars.length - 1];
-  const shown = hover ?? last ?? null;
-  const up = shown ? shown.close >= shown.open : true;
-  const tone = up ? "var(--gain)" : "var(--loss)";
+  const last = data.bars[data.bars.length - 1] ?? null;
 
   return (
     <div className="relative">
-      {shown && (
-        <div className="pointer-events-none absolute left-1 top-1 z-10 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs" style={{ color: "var(--text-tertiary)" }}>
-          <span className="font-medium" style={{ color: "var(--text-secondary)" }}>Price</span>
-          {chartStyle === "candles" ? (
-            <>
-              <span>O <b className="nv-num" style={{ color: tone }}>{price(shown.open)}</b></span>
-              <span>H <b className="nv-num" style={{ color: tone }}>{price(shown.high)}</b></span>
-              <span>L <b className="nv-num" style={{ color: tone }}>{price(shown.low)}</b></span>
-              <span>C <b className="nv-num" style={{ color: tone }}>{price(shown.close)}</b></span>
-            </>
-          ) : (
-            <b className="nv-num" style={{ color: tone }}>{price(shown.close)}</b>
-          )}
-        </div>
-      )}
+      <Legend api={legendApi} last={last} candles={chartStyle === "candles"} />
       <div ref={boxRef} style={{ height }} />
       {drawKey && <canvas ref={drawCv} className="absolute left-0 top-0" style={{ pointerEvents: "none", zIndex: 20 }} />}
+    </div>
+  );
+}
+
+function Legend({ api, last, candles }: { api: { current: ((b: Bar | null) => void) | null }; last: Bar | null; candles: boolean }) {
+  const [hover, setHover] = useState<Bar | null>(null);
+  useEffect(() => {
+    api.current = setHover;
+    return () => {
+      api.current = null;
+    };
+  }, [api]);
+  const shown = hover ?? last;
+  if (!shown) return null;
+  const tone = shown.close >= shown.open ? "var(--gain)" : "var(--loss)";
+  return (
+    <div className="pointer-events-none absolute left-1 top-1 z-10 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs" style={{ color: "var(--text-tertiary)" }}>
+      <span className="font-medium" style={{ color: "var(--text-secondary)" }}>Price</span>
+      {candles ? (
+        <>
+          <span>O <b className="nv-num" style={{ color: tone }}>{price(shown.open)}</b></span>
+          <span>H <b className="nv-num" style={{ color: tone }}>{price(shown.high)}</b></span>
+          <span>L <b className="nv-num" style={{ color: tone }}>{price(shown.low)}</b></span>
+          <span>C <b className="nv-num" style={{ color: tone }}>{price(shown.close)}</b></span>
+        </>
+      ) : (
+        <b className="nv-num" style={{ color: tone }}>{price(shown.close)}</b>
+      )}
     </div>
   );
 }

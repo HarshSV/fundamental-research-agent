@@ -123,7 +123,15 @@ export class DrawLayer {
       return { clientX: t.clientX, clientY: t.clientY, button: 0, target: e.target, preventDefault: () => e.preventDefault(), stopPropagation: () => e.stopPropagation() } as unknown as MouseEvent;
     };
     // the time axis moves (pan, zoom, new bars): repaint inside the same frame, so the drawings never trail the candles
-    const rangeCb = () => this.draw();
+    const rangeCb = () => {
+      this.draw();
+      // the repaint above already used these prices: do not paint the same frame a second time from the loop below
+      try {
+        if (this.series) this.sig = `${this.series.coordinateToPrice(0)}|${this.series.coordinateToPrice(this.h)}`;
+      } catch {
+        /* the chart is already gone */
+      }
+    };
     chart.timeScale().subscribeVisibleLogicalRangeChange(rangeCb);
     this.off.push(() => {
       try {
@@ -134,6 +142,12 @@ export class DrawLayer {
     });
     // everything else (dragging a drawing, the price axis being dragged or autoscaled) is caught once per animation frame, and only repainted when it changed
     const loop = () => {
+      // nothing is drawn (no drawings, no draft, no measure): a pan or zoom costs the canvas nothing
+      if (!this.list.length && !this.draft && !this.measureShown) {
+        if (this.dirty) this.draw();
+        this.raf = requestAnimationFrame(loop);
+        return;
+      }
       const s = this.series ? `${this.series.coordinateToPrice(0)}|${this.series.coordinateToPrice(this.h)}` : "";
       if (s !== this.sig) {
         this.sig = s;
