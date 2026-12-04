@@ -43,8 +43,34 @@ const after = (a: Time, b: Time) => (typeof a === "number" && typeof b === "numb
 const css = (name: string, fallback: string) =>
   (typeof document !== "undefined" && getComputedStyle(document.documentElement).getPropertyValue(name).trim()) || fallback;
 const price = (v: number | null | undefined) => (v == null ? "—" : v.toLocaleString("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 }));
+const volumeFormat = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 
 interface Bar { time: Time; open: number; high: number; low: number; close: number; volume?: number }
+
+function defaultLegendBar(bars: Bar[]) {
+  const last = bars.at(-1) ?? null;
+  const previous = bars.at(-2);
+  if (typeof last?.time !== "number" || typeof previous?.time !== "number") return last;
+
+  // Yahoo does not label auction bars. Recognize an isolated closing print
+  // after a pause near the NSE continuous-session cutoff (timestamps are IST-shifted).
+  const day = Math.floor(last.time / 86400);
+  const sessionStart = day * 86400;
+  const revisedSchedule = sessionStart >= Date.UTC(2026, 11, 7) / 1000;
+  const regularClose = sessionStart + (revisedSchedule ? 15 * 60 + 30 : 15 * 60 + 15) * 60;
+  const auctionEnd = sessionStart + (revisedSchedule ? 15 * 60 + 45 : 15 * 60 + 35) * 60;
+  if (
+    last.time < regularClose + 5 * 60 || last.time >= auctionEnd ||
+    previous.time < regularClose - 5 * 60 || previous.time > regularClose ||
+    last.open !== last.high || last.open !== last.low || last.open !== last.close
+  ) return last;
+
+  // Some feeds include a small print stamped exactly at the transition.
+  const beforeTransition = bars.at(-3);
+  if (previous.time === regularClose && typeof beforeTransition?.time === "number" &&
+      beforeTransition.time >= regularClose - 5 * 60) return beforeTransition;
+  return previous;
+}
 
 /** Strictly ascending, de-duplicated bars (the chart library rejects anything else). Live ticks are kept apart. */
 function toBars(cs: Candle[], intraday: boolean) {
@@ -66,7 +92,7 @@ function toBars(cs: Candle[], intraday: boolean) {
 
 /**
  * The stock page's price chart: TradingView's Lightweight Charts with candles or a line, optional volume, a hover legend
- * (open / high / low / close), trackpad pinch / scroll-wheel zoom and drag to pan, live updating, pattern markers and, when
+ * (open / high / low / close / volume), trackpad pinch / scroll-wheel zoom and drag to pan, live updating, pattern markers and, when
  * the stock was opened from a scanner, that scan's pattern lines, levels and horizontal resistance.
  */
 export function StockChart({
@@ -85,7 +111,7 @@ export function StockChart({
   scan?: ScanOverlay | null;
   levels?: { price: number; title: string; color: string; dashed?: boolean }[];
   cone?: Cone | null; // the forecast fan drawn to the right of the last bar (daily charts only); room is kept for it whenever it exists
-  coneShow?: boolean; // the fan is open or closed (it animates; the chart does not move)
+  coneShow?: boolean;
   averages?: number[]; // simple moving averages to draw, in days (daily charts only)
   history?: Candle[]; // the full daily history the averages are worked out from (the shown range alone is too short for a 200-day average)
   projectFrom?: Cone | null; // when set, each average continues to the right as a dashed line, assuming the price follows the forecast's middle
@@ -513,7 +539,7 @@ export function StockChart({
   useEffect(() => {
     const chart = chartRef.current;
     if (!chart) return;
-    const room = coneOn ? 26 : 6;
+    const room = coneOn && coneShow ? 26 : 0.5;
     chart.timeScale().applyOptions({ rightOffset: room });
     // the chart always starts at its left edge: the first bar sits at the left and the forecast room at the right, never an empty stretch on the left
     // the range buttons only choose how much is in view: the whole history is loaded, so panning back keeps going (as TradingView does)
@@ -527,7 +553,7 @@ export function StockChart({
     chart.timeScale().setVisibleLogicalRange({ from: first - 0.5, to: lastIndex + room });
     // only when the forecast appears or goes, or the dataset changes: a live tick must not undo the user's panning
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [coneOn, dataKey, intraday]);
+  }, [coneOn, coneShow, dataKey, intraday]);
 
   // 6. moving averages, and where each would go if the price follows the middle of the forecast
   useEffect(() => {
@@ -600,11 +626,11 @@ export function StockChart({
     };
   }, [averages, history, projectFrom, data, intraday, chartStyle, showVolume, height]);
 
-  const last = data.bars[data.bars.length - 1] ?? null;
+  const last = defaultLegendBar(data.bars);
 
   return (
     <div className="relative">
-      <Legend api={legendApi} last={last} candles={chartStyle === "candles"} />
+      <Legend key={dataKey} api={legendApi} last={last} candles={chartStyle === "candles"} />
       <div ref={boxRef} style={{ height }} />
       {drawKey && <canvas ref={drawCv} className="absolute left-0 top-0" style={{ pointerEvents: "none", zIndex: 20 }} />}
     </div>
@@ -635,6 +661,11 @@ function Legend({ api, last, candles }: { api: { current: ((b: Bar | null) => vo
       ) : (
         <b className="nv-num" style={{ color: tone }}>{price(shown.close)}</b>
       )}
+      <span className="whitespace-nowrap">
+        Vol <b className="nv-num" style={{ color: tone }}>
+          {typeof shown.volume === "number" && Number.isFinite(shown.volume) ? volumeFormat.format(shown.volume) : "—"}
+        </b>
+      </span>
     </div>
   );
 }
